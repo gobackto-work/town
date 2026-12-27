@@ -1,0 +1,65 @@
+# Account store
+
+Town uses this PostgreSQL schema for the planned account flow. The current sign-in flow does not use it.
+Use a town database. Do not apply this schema to the pestilence database.
+
+## Identity and access
+
+| Record | Contract |
+|---|---|
+| `users` | Town assigns each user an immutable UUID. A user can belong to more than one tenant. |
+| `tenants` | Each tenant has its own UUID. A tenant does not own user records. |
+| `memberships` | Each tenant and user pair has one `member` or `admin` role. |
+| `platform_admins` | A platform grant does not come from a tenant role. |
+| `oauth_credentials` | A provider key and stable subject identify one user. Do not match accounts by email or login name. |
+| `passkey_credentials` | A credential ID identifies one user. The public key contains the WebAuthn COSE encoding. |
+| `sessions` | Each session belongs to one user and has an expiry. The database stores only the token digest. |
+
+Use a distinct key for each trusted provider configuration. For Google, use the validated subject from the identity token.
+For GitHub, use the numeric user ID as text. A provider identity without a credential row cannot sign in.
+Do not create a user on an OAuth callback. Credential enrolment and account recovery are separate from this schema.
+
+## Manual provision
+
+Create the tenant first. Use its UUID as `tenant_id` below.
+Get the stable subject from the trusted provider. Do not infer the subject from an email address.
+
+```sql
+BEGIN;
+WITH account AS (INSERT INTO users DEFAULT VALUES RETURNING id),
+     credential AS (
+         INSERT INTO oauth_credentials (provider, subject, user_id)
+         SELECT 'github', '123456', id FROM account
+         RETURNING user_id
+     )
+INSERT INTO memberships (tenant_id, user_id, role)
+SELECT '00000000-0000-0000-0000-000000000001', user_id, 'member'
+FROM credential;
+COMMIT;
+```
+
+Replace the example tenant UUID and GitHub subject with the intended values before you run the transaction.
+This creates no sign-in access until town uses the account store.
+
+## Session and membership checks
+
+Generate a session token from 32 random bytes. Store its SHA-256 digest in `sessions`.
+Send the token only in the session cookie. Resolve it through `active_sessions` on each protected request.
+Delete the session row on sign-out. Remove expired session rows independently of account retention.
+Check `active_memberships` for tenant-scoped operations. Check `platform_admins` only after the active session check.
+
+Set `memberships.revoked_at` to revoke access to one tenant. Set `tenants.deleted_at` to revoke access to that tenant.
+Neither operation revokes sessions or membership in other tenants. Disable a user through `users.disabled_at`.
+Delete all of that user's sessions in the same transaction. Old tokens must not work if an operator restores the account.
+These checks do not stop existing workspace connections or Pods. The workspace revocation contract covers that work.
+
+## Apply and verify
+
+Run these commands against an empty development database. Set `DATABASE_URL` to its connection string first.
+
+```sh
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/migrations/001_accounts.sql
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/tests/accounts.sql
+```
+
+The test rolls back its fixtures. The migration runs once per database.

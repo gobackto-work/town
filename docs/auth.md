@@ -3,6 +3,8 @@
 Access is GitHub OAuth, limited to members of one organisation. There is no second path
 in: no local accounts, no allowlist of logins, no bypass flag.
 
+See the [account store](account-store.md) for the planned replacement.
+
 ## Why GitHub, and why the design looks like this
 
 **GitHub is OAuth 2.0, not OpenID Connect.** From GitHub's own documentation:
