@@ -9,7 +9,7 @@
 interface GitHubConfig {
   clientId: string;
   clientSecret: string;
-  /** The org whose members may use the platform. Membership is the entire gate. */
+  /** The organisation gate for legacy sign-in. Unused in accounts mode. */
   org: string;
 }
 
@@ -31,6 +31,7 @@ export interface Config {
   publicUrl: string;
   sessionSecret: string;
   sessionTtlSeconds: number;
+  accountDatabaseUrl?: string;
   github: GitHubConfig;
   assertion: AssertionConfig;
 }
@@ -46,7 +47,11 @@ const REQUIRED = ["GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET", "GITHUB_ORG", "SES
  * not start" is a much better failure than either.
  */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
-  const missing = REQUIRED.filter((name) => (env[name] ?? "") === "");
+  const mode = authMode(env.TOWN_AUTH_MODE);
+  const required = mode === "legacy"
+    ? REQUIRED
+    : ["GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET", "DATABASE_URL", "SESSION_SECRET"];
+  const missing = required.filter((name) => (env[name] ?? "") === "");
   if (missing.length > 0) {
     throw new Error(
       `town refuses to start without authentication configured. Missing: ${missing.join(", ")}. ` +
@@ -63,6 +68,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     publicUrl: trimTrailingSlash(env.TOWN_URL ?? "https://town.gobackto.work"),
     sessionSecret: requireValue(env, "SESSION_SECRET"),
     sessionTtlSeconds: parsePositiveInt(env.SESSION_TTL_SECONDS, 12 * 60 * 60, "SESSION_TTL_SECONDS"),
+    ...(mode === "accounts" ? { accountDatabaseUrl: requireValue(env, "DATABASE_URL") } : {}),
     github: {
       clientId: requireValue(env, "GITHUB_CLIENT_ID"),
       clientSecret: requireValue(env, "GITHUB_CLIENT_SECRET"),
@@ -75,6 +81,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       ttlSeconds: parsePositiveInt(env.ASSERTION_TTL_SECONDS, 120, "ASSERTION_TTL_SECONDS"),
     },
   };
+}
+
+function authMode(raw: string | undefined): "legacy" | "accounts" {
+  if (raw === undefined || raw === "legacy") return "legacy";
+  if (raw === "accounts") return "accounts";
+  throw new Error("TOWN_AUTH_MODE must be legacy or accounts");
 }
 
 /** The OAuth callback URL. Must match the value registered on the GitHub app exactly. */

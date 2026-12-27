@@ -13,7 +13,7 @@ import type { CreateWorkspaceRequest } from "../shared/types.ts";
 import { registerAuth, requireSession } from "./auth.ts";
 import { registerEdge } from "./edge.ts";
 import type { AppEnv, Deps } from "./deps.ts";
-import { UpstreamError, UpstreamUnreachable } from "./errors.ts";
+import { AccountStoreUnavailable, UpstreamError, UpstreamUnreachable } from "./errors.ts";
 import { RunStream } from "./runStream.ts";
 
 /**
@@ -33,6 +33,11 @@ export function createApp(deps: Deps): Hono<AppEnv> {
   // pestilence's own /healthz is what /readyz reaches.
   app.get("/healthz", (c) => c.json({ status: "ok" }));
   app.get("/readyz", async (c) => {
+    if (deps.accountSessions !== undefined) {
+      return await deps.accountSessions.ready()
+        ? c.json({ status: "ok" })
+        : c.json({ error: { code: "unavailable", message: "account store unavailable" } }, 503);
+    }
     if (!(await deps.healthy())) {
       return c.json({ error: { code: "unavailable", message: "control plane unreachable" } }, 503);
     }
@@ -40,9 +45,14 @@ export function createApp(deps: Deps): Hono<AppEnv> {
   });
 
   registerAuth(app, deps);
-  registerEdge(app, deps);
-  registerWorkspaceRoutes(app, deps);
-  registerRunRoutes(app, deps);
+  if (deps.accountSessions === undefined) {
+    registerEdge(app, deps);
+    registerWorkspaceRoutes(app, deps);
+    registerRunRoutes(app, deps);
+  } else {
+    // Old grants must not admit a request on the account preview instance.
+    app.all("/authz", (c) => c.text("workspace access is not enabled", 503));
+  }
 
   registerNotFound(app);
   registerStatic(app, deps.config.staticDir);
@@ -183,6 +193,9 @@ function registerStatic(app: Hono<AppEnv>, staticDir: string): void {
 }
 
 function handleError(err: unknown, c: Context): Response {
+  if (err instanceof AccountStoreUnavailable) {
+    return c.json({ error: { code: "unavailable", message: "account store unavailable" } }, 503);
+  }
   if (err instanceof ApiError) {
     return c.json({ error: { code: err.code, message: err.message } }, passthroughStatus(err.status));
   }
