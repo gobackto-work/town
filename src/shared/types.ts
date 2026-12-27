@@ -36,6 +36,9 @@ export interface Workspace {
   id: string;
   slug: string;
   ownerId: string;
+  /** Present on the tenant-scoped control plane. */
+  tenantId?: string;
+  stopRequested?: boolean;
   namespace: string;
   hostname: string;
   url: string;
@@ -91,6 +94,7 @@ export type EdgeFailureCode = "forbidden" | "not_found" | "malformed";
  */
 export interface AuthorizedWorkspace {
   user: string;
+  tenantId?: string;
   slug: string;
   namespace: string;
 }
@@ -106,6 +110,7 @@ export interface Identity {
   login: string;
   name: string | null;
   accountPreview?: true;
+  accountWorkspaces?: true;
 }
 
 export interface WorkspaceList {

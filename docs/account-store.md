@@ -59,8 +59,36 @@ Set `TOWN_AUTH_MODE=accounts` and `DATABASE_URL` to enable the preview on a sepa
 Keep `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` and `SESSION_SECRET` set. Use a test assertion key on the preview instance.
 Set `TOWN_URL` to the preview address. Register its `/auth/callback` URL on the corresponding GitHub OAuth app.
 The preview does not check `GITHUB_ORG` or ask for organisation scope. It accepts only provisioned GitHub credentials.
-It uses a separate account cookie. Do not route workspace traffic to this instance.
-The preview does not serve workspace routes or mint workspace assertions. Legacy sign-in remains the default.
+It uses a separate account cookie. Leave the workspace tenant unset for sign-in only.
+Without a workspace tenant, the preview serves account routes only. Legacy sign-in remains the default.
+
+## Account workspaces preview
+
+Set `TOWN_WORKSPACE_TENANT_ID` to the UUID of one tenant. Use `TOWN_AUTH_MODE=accounts`.
+Grant the runtime database role `SELECT` on `active_memberships`.
+Town checks the active session and the selected membership before it contacts pestilence.
+Clients cannot choose the tenant in a workspace request. There is no tenant picker in this preview.
+
+Set `ASSERTION_AUDIENCE=pestilence-accounts-api`. Keep `ASSERTION_TTL_SECONDS` at or below `120`.
+Set `PESTILENCE_URL` to the private accounts API. Town does not use the legacy default in this mode.
+Set `-assertion-audience=pestilence-accounts-api` on pestilence. Use a separate signing key and a fresh workspace database.
+Do not point this preview at legacy pestilence.
+See the [demo and cutover checklist](workspace-demo.md) for release flags, database grants and rollback.
+
+Town signs the user ID as `sub` and the selected tenant ID as `tenant_id`.
+The preview exposes the workspace UI and API. Run streams remain off.
+
+### Workspace ingress
+
+The account session cookie stays on town's hostname. Do not forward it to workspace hosts.
+Town uses a separate workspace cookie that binds the session reference to one tenant and hostname.
+The handoff expires after 120 seconds. It cannot serve as the workspace cookie.
+Town checks the active session, membership and pestilence ownership on each new workspace request.
+The bridge assertion uses the workspace hostname as its audience. It carries the town user ID and tenant ID.
+These checks return `403` for a valid grant whose session or membership is no longer active.
+Open the workspace again from Town after a new sign-in to obtain a new grant.
+These checks do not disconnect open connections.
+See the [pestilence contract](https://github.com/gobackto-work/pestilence/blob/v1.3.0/docs/workspace-revocation.md) for identity and deployment requirements.
 
 ## Apply and verify
 
@@ -69,6 +97,7 @@ Run these commands against an empty development database. Set `DATABASE_URL` to 
 ```sh
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/migrations/001_accounts.sql
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/migrations/002_github_sessions.sql
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/migrations/003_workspace_sessions.sql
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/tests/accounts.sql
 ```
 

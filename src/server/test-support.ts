@@ -46,10 +46,10 @@ export interface TestKeys {
 }
 
 /** A throwaway Ed25519 key pair, generated once per call. */
-export async function testKeys(): Promise<TestKeys> {
+export async function testKeys(audience = TEST_AUDIENCE): Promise<TestKeys> {
   const { privateKey, publicKey } = await generateKeyPair("EdDSA", { extractable: true });
   return {
-    assertions: await Assertions.fromPem(await exportPKCS8(privateKey), TEST_AUDIENCE, 120),
+    assertions: await Assertions.fromPem(await exportPKCS8(privateKey), audience, 120),
     publicKey,
   };
 }

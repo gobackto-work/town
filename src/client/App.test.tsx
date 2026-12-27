@@ -79,6 +79,16 @@ test("shows the workspaces once someone is signed in", async (t) => {
   assert.equal(screen.queryByRole("link", { name: /sign in/i }), null);
 });
 
+test("enabled account workspaces show the workspace UI without the legacy run stream", async (t) => {
+  stub(t, (path) => path === "/api/me"
+    ? json({ user: { ...USER, accountWorkspaces: true } })
+    : json({ workspaces: [] }));
+  render(<App />);
+  assert.ok(await screen.findByRole("button", { name: /new workspace/i }));
+  assert.equal(screen.queryByText(/workspaces are not available/i), null);
+  assert.equal(screen.queryByText(/^(offline|connecting|live)$/i), null);
+});
+
 test("an API failure is reported as itself, not as being signed out", async (t) => {
   stub(t, () => json({ error: { code: "upstream_error", message: "control plane is unreachable" } }, 502));
   render(<App />);

@@ -32,6 +32,7 @@ export interface Config {
   sessionSecret: string;
   sessionTtlSeconds: number;
   accountDatabaseUrl?: string;
+  workspaceTenantId?: string;
   github: GitHubConfig;
   assertion: AssertionConfig;
 }
@@ -60,15 +61,16 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     );
   }
 
+  const workspaceTenantId = workspaceTenant(env, mode);
   return {
     port: parsePort(env.PORT),
-    // The in-cluster Service. Local development points this at a port-forward.
-    controlPlaneUrl: env.PESTILENCE_URL ?? "http://control-plane.pestilence.svc.cluster.local:8080",
+    controlPlaneUrl: controlPlaneURL(env.PESTILENCE_URL, workspaceTenantId),
     staticDir: env.STATIC_DIR ?? "dist/client",
     publicUrl: trimTrailingSlash(env.TOWN_URL ?? "https://town.gobackto.work"),
     sessionSecret: requireValue(env, "SESSION_SECRET"),
     sessionTtlSeconds: parsePositiveInt(env.SESSION_TTL_SECONDS, 12 * 60 * 60, "SESSION_TTL_SECONDS"),
     ...(mode === "accounts" ? { accountDatabaseUrl: requireValue(env, "DATABASE_URL") } : {}),
+    ...(workspaceTenantId === undefined ? {} : { workspaceTenantId }),
     github: {
       clientId: requireValue(env, "GITHUB_CLIENT_ID"),
       clientSecret: requireValue(env, "GITHUB_CLIENT_SECRET"),
@@ -81,6 +83,30 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       ttlSeconds: parsePositiveInt(env.ASSERTION_TTL_SECONDS, 120, "ASSERTION_TTL_SECONDS"),
     },
   };
+}
+
+function controlPlaneURL(url: string | undefined, tenant: string | undefined): string {
+  if (tenant !== undefined && !url?.trim()) {
+    throw new Error("Account workspaces require PESTILENCE_URL for the accounts control plane");
+  }
+  return url ?? "http://control-plane.pestilence.svc.cluster.local:8080";
+}
+
+function workspaceTenant(env: NodeJS.ProcessEnv, mode: "legacy" | "accounts"): string | undefined {
+  const id = env.TOWN_WORKSPACE_TENANT_ID;
+  if (id === undefined) return undefined;
+  if (mode !== "accounts") throw new Error("TOWN_WORKSPACE_TENANT_ID requires TOWN_AUTH_MODE=accounts");
+  const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/u;
+  if (!uuid.test(id) || id === "00000000-0000-0000-0000-000000000000") {
+    throw new Error("TOWN_WORKSPACE_TENANT_ID must be a lowercase, non-zero UUID");
+  }
+  if (env.ASSERTION_AUDIENCE !== "pestilence-accounts-api") {
+    throw new Error("Account workspaces require ASSERTION_AUDIENCE=pestilence-accounts-api");
+  }
+  if (parsePositiveInt(env.ASSERTION_TTL_SECONDS, 120, "ASSERTION_TTL_SECONDS") > 120) {
+    throw new Error("Account workspace assertions must expire within 120 seconds");
+  }
+  return id;
 }
 
 function authMode(raw: string | undefined): "legacy" | "accounts" {

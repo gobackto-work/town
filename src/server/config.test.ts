@@ -45,6 +45,21 @@ test("accounts mode requires its own database instead of a GitHub organisation",
   assert.throws(() => loadConfig({ ...env, TOWN_AUTH_MODE: "unknown" }), /TOWN_AUTH_MODE/);
 });
 
+test("account workspace access requires an explicit tenant and a non-legacy assertion audience", () => {
+  const tenant = "00000000-0000-4000-8000-000000000012";
+  const env = { ...REQUIRED_ENV, TOWN_AUTH_MODE: "accounts", DATABASE_URL: "postgresql://db/town",
+    TOWN_WORKSPACE_TENANT_ID: tenant, ASSERTION_AUDIENCE: "pestilence-accounts-api" };
+  assert.throws(() => loadConfig(env), /PESTILENCE_URL/);
+  const config = loadConfig({ ...env, PESTILENCE_URL: "https://accounts-api.test" });
+  assert.equal(config.workspaceTenantId, tenant);
+  assert.equal(config.controlPlaneUrl, "https://accounts-api.test");
+  assert.throws(() => loadConfig({ ...env, PESTILENCE_URL: " " }), /PESTILENCE_URL/);
+  assert.throws(() => loadConfig({ ...env, TOWN_AUTH_MODE: "legacy" }), /TOWN_AUTH_MODE=accounts/);
+  assert.throws(() => loadConfig({ ...env, TOWN_WORKSPACE_TENANT_ID: "Personal" }), /UUID/);
+  assert.throws(() => loadConfig({ ...env, ASSERTION_AUDIENCE: "pestilence-api" }), /pestilence-accounts-api/);
+  assert.throws(() => loadConfig({ ...env, ASSERTION_TTL_SECONDS: "121" }), /120 seconds/);
+});
+
 test("org names are normalised, because GitHub's are case-insensitive", () => {
   // Comparing two casings of the same org is a bug waiting to happen.
   assert.equal(loadConfig({ ...REQUIRED_ENV, GITHUB_ORG: "GoBackTo-Work" }).github.org, "gobackto-work");

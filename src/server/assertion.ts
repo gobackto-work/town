@@ -78,8 +78,8 @@ export class Assertions {
    * minutes is long enough to cross a request and short enough that a leaked one is
    * worth very little.
    */
-  async mint(ownerId: string): Promise<string> {
-    return this.mintFor(ownerId, this.#audience);
+  async mint(ownerId: string, tenantId?: string): Promise<string> {
+    return this.mintFor(ownerId, this.#audience, tenantId);
   }
 
   /**
@@ -90,8 +90,8 @@ export class Assertions {
    * replayed against another's. The signature and issuer are unchanged -- only the
    * audience differs -- so the same public key verifies both.
    */
-  async mintFor(ownerId: string, audience: string): Promise<string> {
-    return new SignJWT({})
+  async mintFor(ownerId: string, audience: string, tenantId?: string): Promise<string> {
+    return new SignJWT(tenantId === undefined ? {} : { tenant_id: tenantId })
       .setProtectedHeader({ alg: ALG })
       .setIssuer(ISSUER)
       .setAudience(audience)
