@@ -26,6 +26,8 @@ Set the required GitHub OAuth, organisation, and session settings first. See [Au
 
 The Helm chart lives in [helm-charts](https://github.com/gobackto-work/helm-charts). This repository builds and publishes an image; that repository names the version it deploys.
 
+See the [release process](docs/release-process.md) for the release packet and deployment checks.
+
 ```sh
 helm install platform oci://ghcr.io/gobackto-work/charts/platform --version 1.0.0
 ```

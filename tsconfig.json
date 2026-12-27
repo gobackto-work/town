@@ -27,5 +27,5 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["src/client/**/*", "src/shared/**/*", "vite.config.ts"]
+  "include": ["src/client/**/*", "src/shared/**/*", "scripts/release-*.ts", "vite.config.ts"]
 }
