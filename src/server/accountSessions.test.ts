@@ -233,11 +233,11 @@ test("workspace handoff, host grant and bridge assertion stay bound to an active
     assert.equal((await forward("/view", cookie)).status, 403);
     authorised = target;
     await database.query("UPDATE memberships SET revoked_at = now() WHERE tenant_id = $1", [TENANT_ID]);
-    assert.equal((await forward("/view", cookie)).status, 302);
+    assert.equal((await forward("/view", cookie)).status, 403);
     assert.equal((await open()).status, 403);
     await database.query("UPDATE memberships SET revoked_at = NULL WHERE tenant_id = $1", [TENANT_ID]);
     await accountSessions.revoke(token);
-    assert.equal((await forward("/view", cookie)).status, 302);
+    assert.equal((await forward("/view", cookie)).status, 403);
     assert.equal((await forward(redirect.pathname + redirect.search)).status, 403);
     const legacyGrant = await deps.edge.issue("github#123", host);
     assert.equal((await forward("/", `${cookieName(COOKIE_EDGE, true)}=${legacyGrant}`)).status, 302);

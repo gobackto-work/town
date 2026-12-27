@@ -64,8 +64,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const workspaceTenantId = workspaceTenant(env, mode);
   return {
     port: parsePort(env.PORT),
-    // The in-cluster Service. Local development points this at a port-forward.
-    controlPlaneUrl: env.PESTILENCE_URL ?? "http://control-plane.pestilence.svc.cluster.local:8080",
+    controlPlaneUrl: controlPlaneURL(env.PESTILENCE_URL, workspaceTenantId),
     staticDir: env.STATIC_DIR ?? "dist/client",
     publicUrl: trimTrailingSlash(env.TOWN_URL ?? "https://town.gobackto.work"),
     sessionSecret: requireValue(env, "SESSION_SECRET"),
@@ -84,6 +83,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       ttlSeconds: parsePositiveInt(env.ASSERTION_TTL_SECONDS, 120, "ASSERTION_TTL_SECONDS"),
     },
   };
+}
+
+function controlPlaneURL(url: string | undefined, tenant: string | undefined): string {
+  if (tenant !== undefined && !url?.trim()) {
+    throw new Error("Account workspaces require PESTILENCE_URL for the accounts control plane");
+  }
+  return url ?? "http://control-plane.pestilence.svc.cluster.local:8080";
 }
 
 function workspaceTenant(env: NodeJS.ProcessEnv, mode: "legacy" | "accounts"): string | undefined {

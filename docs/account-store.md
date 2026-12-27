@@ -70,8 +70,10 @@ Town checks the active session and the selected membership before it contacts pe
 Clients cannot choose the tenant in a workspace request. There is no tenant picker in this preview.
 
 Set `ASSERTION_AUDIENCE=pestilence-accounts-api`. Keep `ASSERTION_TTL_SECONDS` at or below `120`.
-Configure the same audience in the accounts-mode pestilence API. Use a separate signing key and a fresh workspace database.
-Do not point this API preview at legacy pestilence. Legacy verifiers must not accept the account workspace audience.
+Set `PESTILENCE_URL` to the private accounts API. Town does not use the legacy default in this mode.
+Set `-assertion-audience=pestilence-accounts-api` on pestilence. Use a separate signing key and a fresh workspace database.
+Do not point this preview at legacy pestilence.
+See the [demo and cutover checklist](workspace-demo.md) for release flags, database grants and rollback.
 
 Town signs the user ID as `sub` and the selected tenant ID as `tenant_id`.
 The preview exposes the workspace UI and API. Run streams remain off.
@@ -83,8 +85,10 @@ Town uses a separate workspace cookie that binds the session reference to one te
 The handoff expires after 120 seconds. It cannot serve as the workspace cookie.
 Town checks the active session, membership and pestilence ownership on each new workspace request.
 The bridge assertion uses the workspace hostname as its audience. It carries the town user ID and tenant ID.
-These checks deny new requests after revocation. They do not disconnect open connections.
-See the [pestilence contract](https://github.com/gobackto-work/pestilence/blob/main/docs/workspace-revocation.md) for its identity and deployment requirements.
+These checks return `403` for a valid grant whose session or membership is no longer active.
+Open the workspace again from Town after a new sign-in to obtain a new grant.
+These checks do not disconnect open connections.
+See the [pestilence contract](https://github.com/gobackto-work/pestilence/blob/v1.3.0/docs/workspace-revocation.md) for identity and deployment requirements.
 
 ## Apply and verify
 

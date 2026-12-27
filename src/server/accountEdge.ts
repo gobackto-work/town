@@ -44,10 +44,12 @@ async function authorise(c: Context<AppEnv>, { deps, sessions, tenantId }: Accou
   const token = handoff ?? getCookie(c, name);
   if (token === undefined) return startHandoff(c, deps, host, next);
   const sessionId = await deps.edge.verifyAccount(token, tenantId, host, handoff === null ? "cookie" : "handoff");
-  const session = sessionId === null ? null : await sessions.verifyWorkspaceSession(sessionId, tenantId);
-  if (session === null) return handoff === null
+  if (sessionId === null) return handoff === null
     ? startHandoff(c, deps, host, next)
     : c.text("workspace access denied", 403);
+  const session = await sessions.verifyWorkspaceSession(sessionId, tenantId);
+  // An authenticated grant with no current access must not redirect API requests to Town.
+  if (session === null) return c.text("workspace access denied", 403);
   const owner = session.user.ownerId;
   const control = deps.controlPlaneFor(await deps.assertions.mint(owner, tenantId));
   if (!(await permits(control, host, owner, tenantId))) return c.text("workspace access denied", 403);
