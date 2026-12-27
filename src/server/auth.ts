@@ -1,6 +1,6 @@
 // Sign-in, sign-out, and the gate in front of the API.
 //
-// Keep workspace authentication on the legacy organisation gate until the ownership cutover.
+// Keep legacy credentials out of the account workspace path during cutover.
 
 import { randomBytes } from "node:crypto";
 import type { Context, Hono, MiddlewareHandler } from "hono";
@@ -75,6 +75,26 @@ export function requireSession(deps: Deps): MiddlewareHandler<AppEnv> {  return 
     }
     c.set("session", session);
     c.set("controlPlane", deps.controlPlaneFor(await deps.assertions.mint(session.ownerId)));
+    await next();
+  };
+}
+
+export function requireAccountWorkspace(
+  deps: Deps, sessions: AccountSessions, tenantId: string,
+): MiddlewareHandler<AppEnv> {
+  const cookie = name(COOKIE_ACCOUNT_SESSION, deps);
+  const origin = new URL(deps.config.publicUrl).origin;
+  return async (c, next) => {
+    c.header("Cache-Control", "no-store");
+    const token = getCookie(c, cookie);
+    if (token === undefined) throw new ApiError(401, "unauthorized", "sign in with GitHub");
+    if (c.req.method !== "GET" && c.req.header("Origin") !== origin) {
+      throw new ApiError(403, "forbidden", "submit workspace changes from town");
+    }
+    const user = await sessions.verifyInTenant(token, tenantId);
+    if (user === null) throw new ApiError(403, "forbidden", "no active session and workspace membership");
+    c.set("session", user);
+    c.set("controlPlane", deps.controlPlaneFor(await deps.assertions.mint(user.ownerId, tenantId)));
     await next();
   };
 }

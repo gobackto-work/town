@@ -60,7 +60,22 @@ Keep `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` and `SESSION_SECRET` set. Use a 
 Set `TOWN_URL` to the preview address. Register its `/auth/callback` URL on the corresponding GitHub OAuth app.
 The preview does not check `GITHUB_ORG` or ask for organisation scope. It accepts only provisioned GitHub credentials.
 It uses a separate account cookie. Do not route workspace traffic to this instance.
-The preview does not serve workspace routes or mint workspace assertions. Legacy sign-in remains the default.
+Without a workspace tenant, the preview serves account routes only. Legacy sign-in remains the default.
+
+## Workspace API preview
+
+Set `TOWN_WORKSPACE_TENANT_ID` to the UUID of one tenant. Use `TOWN_AUTH_MODE=accounts`.
+Grant the runtime database role `SELECT` on `active_memberships`.
+Town checks the active session and the selected membership before it contacts pestilence.
+Clients cannot choose the tenant in a workspace request. There is no tenant picker in this preview.
+
+Set `ASSERTION_AUDIENCE=pestilence-accounts-api`. Keep `ASSERTION_TTL_SECONDS` at or below `120`.
+Configure the same audience in the accounts-mode pestilence API. Use a separate signing key and a fresh workspace database.
+Do not point this API preview at legacy pestilence. Legacy verifiers must not accept the account workspace audience.
+
+Town signs the user ID as `sub` and the selected tenant ID as `tenant_id`.
+The preview exposes workspace API routes only. The browser UI, workspace ingress and run streams remain off.
+See the [pestilence contract](https://github.com/gobackto-work/pestilence/blob/main/docs/workspace-revocation.md) for its identity and deployment requirements.
 
 ## Apply and verify
 

@@ -36,6 +36,9 @@ export interface Workspace {
   id: string;
   slug: string;
   ownerId: string;
+  /** Present on the tenant-scoped control plane. */
+  tenantId?: string;
+  stopRequested?: boolean;
   namespace: string;
   hostname: string;
   url: string;

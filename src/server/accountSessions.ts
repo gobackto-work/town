@@ -10,8 +10,9 @@ const QUERY_TIMEOUT_MS = 3_000;
 export interface AccountSessions {
   issueGitHub(user: GitHubUser): Promise<string | null>;
   verify(token: string): Promise<Identity | null>;
+  verifyInTenant(token: string, tenantId: string): Promise<Identity | null>;
   revoke(token: string): Promise<void>;
-  ready(): Promise<boolean>;
+  ready(tenantId?: string): Promise<boolean>;
 }
 
 type Query = (sql: string, values: (string | number | Buffer | null)[]) => Promise<readonly Record<string, unknown>[]>;
@@ -59,8 +60,17 @@ export class DatabaseAccountSessions implements AccountSessions {
     const [row] = await this.#run(
       "SELECT user_id, login, display_name FROM active_sessions WHERE token_digest = $1", [digest],
     );
-    if (typeof row?.user_id !== "string" || typeof row.login !== "string") return null;
-    return { ownerId: row.user_id, login: row.login, name: typeof row.display_name === "string" ? row.display_name : null };
+    return toIdentity(row);
+  }
+
+  async verifyInTenant(token: string, tenantId: string): Promise<Identity | null> {
+    const digest = digestIfValid(token);
+    if (digest === null) return null;
+    const [row] = await this.#run(`
+      SELECT s.user_id, s.login, s.display_name FROM active_sessions AS s
+      JOIN active_memberships AS m ON m.user_id = s.user_id
+      WHERE s.token_digest = $1 AND m.tenant_id = $2`, [digest, tenantId]);
+    return toIdentity(row);
   }
 
   async revoke(token: string): Promise<void> {
@@ -68,9 +78,14 @@ export class DatabaseAccountSessions implements AccountSessions {
     if (digest !== null) await this.#run("DELETE FROM sessions WHERE token_digest = $1", [digest]);
   }
 
-  async ready(): Promise<boolean> {
+  async ready(tenantId?: string): Promise<boolean> {
     try {
-      await this.#query("SELECT user_id, login FROM active_sessions LIMIT 0", []);
+      if (tenantId === undefined) {
+        await this.#query("SELECT user_id, login FROM active_sessions LIMIT 0", []);
+      } else {
+        await this.#query(`SELECT s.user_id, s.login FROM active_sessions AS s
+          JOIN active_memberships AS m ON m.user_id = s.user_id WHERE m.tenant_id = $1 LIMIT 0`, [tenantId]);
+      }
       return true;
     } catch {
       return false;
@@ -85,6 +100,11 @@ export class DatabaseAccountSessions implements AccountSessions {
       throw new AccountStoreUnavailable();
     }
   }
+}
+
+function toIdentity(row: Record<string, unknown> | undefined): Identity | null {
+  if (typeof row?.user_id !== "string" || typeof row.login !== "string") return null;
+  return { ownerId: row.user_id, login: row.login, name: typeof row.display_name === "string" ? row.display_name : null };
 }
 
 function tokenDigest(token: string): Buffer {

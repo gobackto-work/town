@@ -5,12 +5,12 @@
 
 import { existsSync } from "node:fs";
 import { serveStatic } from "@hono/node-server/serve-static";
-import { Hono, type Context } from "hono";
+import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { streamSSE } from "hono/streaming";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { ApiError } from "../shared/errors.ts";
 import type { CreateWorkspaceRequest } from "../shared/types.ts";
-import { registerAuth, requireSession } from "./auth.ts";
+import { registerAuth, requireAccountWorkspace, requireSession } from "./auth.ts";
 import { registerEdge } from "./edge.ts";
 import type { AppEnv, Deps } from "./deps.ts";
 import { AccountStoreUnavailable, UpstreamError, UpstreamUnreachable } from "./errors.ts";
@@ -34,9 +34,11 @@ export function createApp(deps: Deps): Hono<AppEnv> {
   app.get("/healthz", (c) => c.json({ status: "ok" }));
   app.get("/readyz", async (c) => {
     if (deps.accountSessions !== undefined) {
-      return await deps.accountSessions.ready()
-        ? c.json({ status: "ok" })
-        : c.json({ error: { code: "unavailable", message: "account store unavailable" } }, 503);
+      const tenantId = deps.config.workspaceTenantId;
+      if (!(await deps.accountSessions.ready(tenantId))) {
+        return c.json({ error: { code: "unavailable", message: "account store unavailable" } }, 503);
+      }
+      if (tenantId === undefined) return c.json({ status: "ok" });
     }
     if (!(await deps.healthy())) {
       return c.json({ error: { code: "unavailable", message: "control plane unreachable" } }, 503);
@@ -47,9 +49,13 @@ export function createApp(deps: Deps): Hono<AppEnv> {
   registerAuth(app, deps);
   if (deps.accountSessions === undefined) {
     registerEdge(app, deps);
-    registerWorkspaceRoutes(app, deps);
+    registerWorkspaceRoutes(app, requireSession(deps));
     registerRunRoutes(app, deps);
   } else {
+    const tenantId = deps.config.workspaceTenantId;
+    if (tenantId !== undefined) {
+      registerWorkspaceRoutes(app, requireAccountWorkspace(deps, deps.accountSessions, tenantId));
+    }
     // Old grants must not admit a request on the account preview instance.
     app.all("/authz", (c) => c.text("workspace access is not enabled", 503));
   }
@@ -141,12 +147,9 @@ function streamFor(streams: Map<string, RunStream>, deps: Deps, ownerId: string)
 /**
  * The workspace API, behind the session gate.
  *
- * `requireSession` also builds the per-request control plane client, so a handler cannot
- * reach pestilence without an identity even by mistake -- there is no client in scope
- * that lacks one.
+ * The gate builds the control plane client so handlers cannot bypass the identity check.
  */
-function registerWorkspaceRoutes(app: Hono<AppEnv>, deps: Deps): void {
-  const gate = requireSession(deps);
+function registerWorkspaceRoutes(app: Hono<AppEnv>, gate: MiddlewareHandler<AppEnv>): void {
 
   app.get("/api/workspaces", gate, async (c) => c.json({ workspaces: await c.get("controlPlane").list() }));
 

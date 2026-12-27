@@ -3,12 +3,16 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
+import { jwtVerify } from "jose";
 import { DatabaseAccountSessions } from "./accountSessions.ts";
 import { createApp } from "./app.ts";
 import { COOKIE_ACCOUNT_SESSION, COOKIE_STATE, cookieName } from "./cookies.ts";
-import { fakeGitHub, sessionCookie, TEST_PUBLIC_URL, TEST_USER, testDeps } from "./test-support.ts";
+import { fakeControlPlane, fakeGitHub, sessionCookie, TEST_PUBLIC_URL, TEST_USER, testDeps, testKeys, TEST_WORKSPACE } from "./test-support.ts";
 
 const USER_ID = "00000000-0000-4000-8000-000000000007";
+const TENANT_ID = "00000000-0000-4000-8000-000000000012";
+const OTHER_TENANT_ID = "00000000-0000-4000-8000-000000000013";
+const WORKSPACE_AUDIENCE = "pestilence-accounts-api";
 const STATE_COOKIE = cookieName(COOKIE_STATE, true);
 const ACCOUNT_COOKIE = cookieName(COOKIE_ACCOUNT_SESSION, true);
 const CALLBACK = "/auth/callback?code=abc&state=known";
@@ -108,6 +112,51 @@ test("account preview rejects unknown or disabled users without creating account
     assert.equal(disabled.headers.get("location"), unknown.headers.get("location"));
     assert.equal(accountCookie(disabled), undefined);
     assert.equal((await database.query("SELECT user_id FROM sessions")).rows.length, 1);
+  });
+});
+
+test("a workspace assertion binds a provisioned session to the configured active membership", async () => {
+  await withAccounts(async (database, accountSessions) => {
+    await provision(database);
+    await database.query("INSERT INTO tenants (id, name) VALUES ($1, 'Personal'), ($2, 'Other')", [TENANT_ID, OTHER_TENANT_ID]);
+    await database.query("INSERT INTO memberships (tenant_id, user_id, role) VALUES ($1, $2, 'member')", [OTHER_TENANT_ID, USER_ID]);
+    const real = await testKeys(WORKSPACE_AUDIENCE);
+    const workspace = { ...TEST_WORKSPACE, ownerId: USER_ID, tenantId: TENANT_ID, stopRequested: false };
+    const controlPlane = fakeControlPlane({ list: () => Promise.resolve([workspace]), create: () => Promise.resolve(workspace) });
+    const deps = await testDeps({ controlPlane });
+    const config = { ...deps.config, workspaceTenantId: TENANT_ID };
+    const app = createApp({ ...deps, config, assertions: real.assertions, accountSessions });
+    assert.equal((await app.request("/readyz")).status, 200);
+    const unavailable = createApp({ ...deps, config, accountSessions, healthy: () => Promise.resolve(false) });
+    assert.equal((await unavailable.request("/readyz")).status, 503);
+    const token = await accountSessions.issueGitHub(TEST_USER);
+    assert.ok(token);
+    const cookie = `${ACCOUNT_COOKIE}=${token}`;
+    const list = () => app.request("/api/workspaces", { headers: { cookie } });
+    assert.equal((await list()).status, 403);
+    assert.equal((await app.request("/api/workspaces", { headers: { cookie: await sessionCookie(deps) } })).status, 401);
+    assert.deepEqual(deps.assertionsUsed, []);
+
+    await database.query("INSERT INTO memberships (tenant_id, user_id, role) VALUES ($1, $2, 'member')", [TENANT_ID, USER_ID]);
+    const res = await list();
+    assert.deepEqual(await res.json(), { workspaces: [workspace] });
+    const create = (origin: string) => app.request("/api/workspaces", { method: "POST", headers: { cookie, origin } });
+    assert.equal((await create("https://workspace.test")).status, 403);
+    assert.equal((await create(TEST_PUBLIC_URL)).status, 201);
+    assert.equal(deps.assertionsUsed.length, 2);
+    for (const assertion of deps.assertionsUsed) {
+      const { payload } = await jwtVerify(assertion, real.publicKey, {
+        algorithms: ["EdDSA"], issuer: "town", audience: WORKSPACE_AUDIENCE,
+      });
+      assert.equal(payload.sub, USER_ID);
+      assert.equal(payload.tenant_id, TENANT_ID);
+    }
+    assert.equal((await app.request("/authz")).status, 503);
+
+    await database.query("UPDATE memberships SET revoked_at = now() WHERE tenant_id = $1", [TENANT_ID]);
+    assert.equal((await list()).status, 403);
+    assert.equal((await app.request("/api/me", { headers: { cookie } })).status, 200);
+    assert.equal(deps.assertionsUsed.length, 2);
   });
 });
 
