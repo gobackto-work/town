@@ -7,10 +7,16 @@ import type { GitHubUser } from "./github.ts";
 const SESSION_BYTES = 32;
 const QUERY_TIMEOUT_MS = 3_000;
 
+export interface WorkspaceSession {
+  user: Identity;
+  sessionId: string;
+}
+
 export interface AccountSessions {
   issueGitHub(user: GitHubUser): Promise<string | null>;
   verify(token: string): Promise<Identity | null>;
-  verifyInTenant(token: string, tenantId: string): Promise<Identity | null>;
+  verifyInTenant(token: string, tenantId: string): Promise<WorkspaceSession | null>;
+  verifyWorkspaceSession(sessionId: string, tenantId: string): Promise<WorkspaceSession | null>;
   revoke(token: string): Promise<void>;
   ready(tenantId?: string): Promise<boolean>;
 }
@@ -63,14 +69,24 @@ export class DatabaseAccountSessions implements AccountSessions {
     return toIdentity(row);
   }
 
-  async verifyInTenant(token: string, tenantId: string): Promise<Identity | null> {
+  async verifyInTenant(token: string, tenantId: string): Promise<WorkspaceSession | null> {
     const digest = digestIfValid(token);
-    if (digest === null) return null;
+    return digest === null ? null : this.#findWorkspaceSession("token_digest", digest, tenantId);
+  }
+
+  async verifyWorkspaceSession(sessionId: string, tenantId: string): Promise<WorkspaceSession | null> {
+    return this.#findWorkspaceSession("session_id", sessionId, tenantId);
+  }
+
+  async #findWorkspaceSession(
+    key: "token_digest" | "session_id", value: Buffer | string, tenantId: string,
+  ): Promise<WorkspaceSession | null> {
     const [row] = await this.#run(`
-      SELECT s.user_id, s.login, s.display_name FROM active_sessions AS s
+      SELECT s.user_id, s.login, s.display_name, s.session_id FROM active_sessions AS s
       JOIN active_memberships AS m ON m.user_id = s.user_id
-      WHERE s.token_digest = $1 AND m.tenant_id = $2`, [digest, tenantId]);
-    return toIdentity(row);
+      WHERE s.${key} = $1 AND m.tenant_id = $2`, [value, tenantId]);
+    const user = toIdentity(row);
+    return user !== null && typeof row?.session_id === "string" ? { user, sessionId: row.session_id } : null;
   }
 
   async revoke(token: string): Promise<void> {
@@ -83,7 +99,7 @@ export class DatabaseAccountSessions implements AccountSessions {
       if (tenantId === undefined) {
         await this.#query("SELECT user_id, login FROM active_sessions LIMIT 0", []);
       } else {
-        await this.#query(`SELECT s.user_id, s.login FROM active_sessions AS s
+        await this.#query(`SELECT s.user_id, s.login, s.session_id FROM active_sessions AS s
           JOIN active_memberships AS m ON m.user_id = s.user_id WHERE m.tenant_id = $1 LIMIT 0`, [tenantId]);
       }
       return true;

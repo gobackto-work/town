@@ -94,6 +94,7 @@ export type EdgeFailureCode = "forbidden" | "not_found" | "malformed";
  */
 export interface AuthorizedWorkspace {
   user: string;
+  tenantId?: string;
   slug: string;
   namespace: string;
 }
@@ -109,6 +110,7 @@ export interface Identity {
   login: string;
   name: string | null;
   accountPreview?: true;
+  accountWorkspaces?: true;
 }
 
 export interface WorkspaceList {

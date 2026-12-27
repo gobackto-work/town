@@ -43,6 +43,7 @@
 // never passes through the browser at all. That one is Ed25519 with the same key town
 // already uses for pestilence, so scarab needs a public key and nothing else.
 
+import { hkdfSync } from "node:crypto";
 import { SignJWT, jwtVerify } from "jose";
 import type { Context, Hono } from "hono";
 import { getCookie, setCookie } from "hono/cookie";
@@ -63,12 +64,17 @@ export const HEADER_ASSERTION = "X-Scarab-Assertion";
 /** How long the handoff is valid. It is in a URL, so it is deliberately brief. */
 const HANDOFF_TTL_SECONDS = 120;
 
+type AccountGrantKind = "handoff" | "cookie";
+
 export class EdgeGrants {
 	readonly #key: Uint8Array;
+	readonly #accountKey: Uint8Array;
 	readonly #cookieTtl: number;
 
 	constructor(secret: string, cookieTtlSeconds: number) {
 		this.#key = new TextEncoder().encode(secret);
+		// A legacy verifier must never accept an account grant as an owner assertion.
+		this.#accountKey = new Uint8Array(hkdfSync("sha256", this.#key, "", "town-account-workspace-v1", 32));
 		this.#cookieTtl = cookieTtlSeconds;
 	}
 
@@ -93,6 +99,25 @@ export class EdgeGrants {
 		try {
 			const { payload } = await jwtVerify(token, this.#key, { algorithms: [ALG], audience: host });
 			return typeof payload.sub === "string" && payload.sub !== "" ? payload.sub : null;
+		} catch {
+			return null;
+		}
+	}
+
+	async issueAccount(sessionId: string, tenantId: string, host: string, kind: AccountGrantKind): Promise<string> {
+		const ttl = kind === "handoff" ? HANDOFF_TTL_SECONDS : this.#cookieTtl;
+		return new SignJWT({ tenant_id: tenantId, kind })
+			.setProtectedHeader({ alg: ALG })
+			.setSubject(sessionId)
+			.setAudience(host)
+			.setExpirationTime(`${ttl}s`)
+			.sign(this.#accountKey);
+	}
+
+	async verifyAccount(token: string, tenantId: string, host: string, kind: AccountGrantKind): Promise<string | null> {
+		try {
+			const { payload } = await jwtVerify(token, this.#accountKey, { algorithms: [ALG], audience: host });
+			return payload.kind === kind && payload.tenant_id === tenantId && typeof payload.sub === "string" ? payload.sub : null;
 		} catch {
 			return null;
 		}
@@ -221,7 +246,7 @@ function edgeFailure(err: unknown): EdgeFailureCode | null {
  * `X-Forwarded-Host` because the request town receives was addressed to town; the
  * middleware is configured with `trustForwardHeader`, so only Traefik can set it.
  */
-function workspaceHost(c: Context<AppEnv>): string | null {
+export function workspaceHost(c: Context<AppEnv>): string | null {
 	const raw = c.req.header("x-forwarded-host") ?? c.req.header("host") ?? "";
 	const host = raw.split(":")[0]?.trim().toLowerCase() ?? "";
 	return host === "" ? null : host;
@@ -248,7 +273,7 @@ function absolute(c: Context<AppEnv>, host: string, path: string): string {
  * like the cause: the handoff would never be found, so every request would bounce to the
  * bootstrap and back, forever.
  */
-function originalUri(c: Context<AppEnv>): string {
+export function originalUri(c: Context<AppEnv>): string {
 	const raw = c.req.header("x-forwarded-uri");
 	return raw !== undefined && raw.startsWith("/") ? raw : "/";
 }

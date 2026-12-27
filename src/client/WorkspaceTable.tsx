@@ -139,7 +139,7 @@ function Row({ workspace, runs, flashed, busy, mine, onRemove, onRetry }: RowPro
           )}
         </td>
         <td>
-          <StateBadge state={state} />
+          <StateBadge state={displayState(workspace)} />
         </td>
         <td>
           <Endpoint workspace={workspace} />
@@ -149,7 +149,7 @@ function Row({ workspace, runs, flashed, busy, mine, onRemove, onRetry }: RowPro
           <RunBadge count={runs.length} open={open} marked={marked} panel={panel} onToggle={() => setOpen((was) => !was)} />
         </td>
         <td className="row-actions">
-          {mine && state === "FAILED" && (
+          {mine && state === "FAILED" && workspace.stopRequested !== true && (
             <button type="button" onClick={() => onRetry(id)} disabled={busy}>
               Retry
             </button>
@@ -245,7 +245,7 @@ interface EndpointProps {
  * src/server/edge.ts for why that is deliberate.
  */
 function Endpoint({ workspace }: EndpointProps) {
-  if (workspace.state !== "RUNNING") {
+  if (workspace.state !== "RUNNING" || workspace.stopRequested === true) {
     return <span className="muted">{workspace.hostname}</span>;
   }
   return (
@@ -256,11 +256,16 @@ function Endpoint({ workspace }: EndpointProps) {
 }
 
 interface StateBadgeProps {
-  readonly state: WorkspaceState;
+  readonly state: WorkspaceState | "STOP REQUESTED";
 }
 
 function StateBadge({ state }: StateBadgeProps) {
-  return <span className={`state state-${state.toLowerCase()}`}>{state}</span>;
+  return <span className={`state state-${state.toLowerCase().replace(" ", "-")}`}>{state}</span>;
+}
+
+function displayState(workspace: Workspace): StateBadgeProps["state"] {
+  const { stopRequested, state } = workspace;
+  return stopRequested === true && state !== "DELETING" && state !== "DELETED" ? "STOP REQUESTED" : state;
 }
 
 /** Unknown states must not enable destructive actions. */

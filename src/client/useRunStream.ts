@@ -25,7 +25,7 @@ export interface RunsController {
  * anything down. The status is the point: without it, a table that has quietly stopped
  * updating looks exactly like a table with nothing happening in it.
  */
-export function useRunStream(): RunsController {
+export function useRunStream(enabled = true): RunsController {
   const [runs, setRuns] = useState<Run[]>([]);
   // Computed once and not set from the effect body: a browser without EventSource is
   // offline before anything has been attempted.
@@ -36,7 +36,7 @@ export function useRunStream(): RunsController {
   const flash = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   useEffect(() => {
-    if (typeof EventSource === "undefined") {
+    if (!enabled || typeof EventSource === "undefined") {
       return undefined;
     }
     const source = new EventSource("/api/stream");
@@ -65,7 +65,7 @@ export function useRunStream(): RunsController {
         clearTimeout(flash.current);
       }
     };
-  }, []);
+  }, [enabled]);
 
   return { runs, status, flashed };
 }

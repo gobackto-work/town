@@ -31,7 +31,8 @@ interface WorkspacesProps {
 
 export function Workspaces({ user }: WorkspacesProps) {
   const { workspaces, error, busy, refresh, create, remove, retry } = useWorkspaces();
-  const { runs, status, flashed } = useRunStream();
+  const runStreamEnabled = user.accountWorkspaces !== true;
+  const { runs, status, flashed } = useRunStream(runStreamEnabled);
   const refused = edgeError();
 
   // DELETED is a RECORD, not a resource: the namespace and the broker are long gone, and
@@ -48,7 +49,7 @@ export function Workspaces({ user }: WorkspacesProps) {
         <div>
           <h1>town</h1>
           <p className="sub">
-            Pi agent workspaces <StreamStatus status={status} />
+            Pi agent workspaces {runStreamEnabled && <StreamStatus status={status} />}
           </p>
         </div>
         <div className="who">

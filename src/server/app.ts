@@ -10,6 +10,7 @@ import { streamSSE } from "hono/streaming";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { ApiError } from "../shared/errors.ts";
 import type { CreateWorkspaceRequest } from "../shared/types.ts";
+import { registerAccountEdge } from "./accountEdge.ts";
 import { registerAuth, requireAccountWorkspace, requireSession } from "./auth.ts";
 import { registerEdge } from "./edge.ts";
 import type { AppEnv, Deps } from "./deps.ts";
@@ -51,13 +52,14 @@ export function createApp(deps: Deps): Hono<AppEnv> {
     registerEdge(app, deps);
     registerWorkspaceRoutes(app, requireSession(deps));
     registerRunRoutes(app, deps);
+  } else if (deps.config.workspaceTenantId === undefined) {
+    // Old grants must not admit a request in the sign-in-only preview.
+    app.all("/authz", (c) => c.text("workspace access is not enabled", 503));
   } else {
     const tenantId = deps.config.workspaceTenantId;
-    if (tenantId !== undefined) {
-      registerWorkspaceRoutes(app, requireAccountWorkspace(deps, deps.accountSessions, tenantId));
-    }
-    // Old grants must not admit a request on the account preview instance.
-    app.all("/authz", (c) => c.text("workspace access is not enabled", 503));
+    const gate = requireAccountWorkspace(deps, deps.accountSessions, tenantId);
+    registerWorkspaceRoutes(app, gate);
+    registerAccountEdge(app, { deps, sessions: deps.accountSessions, tenantId }, gate);
   }
 
   registerNotFound(app);

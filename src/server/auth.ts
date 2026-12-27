@@ -47,7 +47,10 @@ function registerAccountSessionRoutes(app: Hono<AppEnv>, deps: Deps, sessions: A
     const token = getCookie(c, cookie);
     const user = token === undefined ? null : await sessions.verify(token);
     if (user === null) throw new ApiError(401, "unauthorized", "sign in with GitHub");
-    return c.json({ user: { ...user, accountPreview: true } });
+    const mode = deps.config.workspaceTenantId === undefined
+      ? { accountPreview: true }
+      : { accountWorkspaces: true };
+    return c.json({ user: { ...user, ...mode } });
   });
   app.post("/auth/logout", async (c) => {
     if (c.req.header("Origin") !== new URL(deps.config.publicUrl).origin) {
@@ -91,10 +94,11 @@ export function requireAccountWorkspace(
     if (c.req.method !== "GET" && c.req.header("Origin") !== origin) {
       throw new ApiError(403, "forbidden", "submit workspace changes from town");
     }
-    const user = await sessions.verifyInTenant(token, tenantId);
-    if (user === null) throw new ApiError(403, "forbidden", "no active session and workspace membership");
-    c.set("session", user);
-    c.set("controlPlane", deps.controlPlaneFor(await deps.assertions.mint(user.ownerId, tenantId)));
+    const session = await sessions.verifyInTenant(token, tenantId);
+    if (session === null) throw new ApiError(403, "forbidden", "no active session and workspace membership");
+    c.set("session", session.user);
+    c.set("workspaceSessionId", session.sessionId);
+    c.set("controlPlane", deps.controlPlaneFor(await deps.assertions.mint(session.user.ownerId, tenantId)));
     await next();
   };
 }

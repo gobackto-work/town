@@ -46,6 +46,7 @@ export interface Deps {
 /** Values the auth middleware puts on the request for the handlers to use. */
 interface AppVars {
   session: Session;
+  workspaceSessionId: string;
   controlPlane: ControlPlane;
 }
 
