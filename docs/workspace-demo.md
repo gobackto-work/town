@@ -40,8 +40,8 @@ A test backend runs Scarab's verifier, not the bridge, broker, agent or worker r
 
 This plan allows downtime. It switches one workspace controller at a time.
 Do not run both identity modes against the shared broker and reporting addresses.
-Keep the existing sign-in-only preview, database, hostname and session settings unchanged.
-Use a separate Town instance and hostname for the workspace demo.
+Start with Town's sign-in-only preview. Keep its hostname, database, OAuth app and sessions for the workspace cutover.
+Leave the workspace tenant unset until accounts Pestilence is ready. Save this sign-in-only configuration for rollback.
 Do not transfer legacy ownership, rows, namespaces or volumes into the new store.
 
 Complete these checks before the outage:
@@ -49,8 +49,9 @@ Complete these checks before the outage:
 1. Record the deployed images, manifests, service selectors, ingress settings and workload replica counts for rollback.
    Inventory both database stores, workspace slugs, claims, running Jobs and pending deletions.
    Take backups without replacing the retained databases or claims.
-2. Apply the [account migrations](account-store.md#apply-and-verify) to the workspace Town database.
-   Provision the demo user by stable GitHub subject and add membership in the selected tenant.
+2. Apply the pending [account migrations](account-store.md#apply-and-verify) to the Town database.
+   Apply migration `003` if the sign-in preview has `001` and `002`.
+   Check the provisioned GitHub subject and membership in the selected tenant.
    Use a separate migration owner and runtime role. Check the grants below.
 3. Create an empty Pestilence PostgreSQL database for workspaces, runs and events.
    Grant its runtime role access to that database only, with schema ownership for startup migrations.
@@ -63,18 +64,19 @@ Complete these checks before the outage:
 5. Use separate Ed25519 pairs for the user and revocation signers.
    Give the workspace Town instance the user private key via `ASSERTION_KEY_FILE`.
    Keep the revocation private key out of Town's web process. No delivery process needs it for this demo.
-   Keep the legacy keys and the new session secret separate.
+   Retain the legacy keys for rollback. The account grant key is separate from the legacy grant key.
 6. Configure Town with `TOWN_AUTH_MODE=accounts`, `TOWN_WORKSPACE_TENANT_ID` and its own `DATABASE_URL`.
    Set `ASSERTION_AUDIENCE=pestilence-accounts-api` and `ASSERTION_TTL_SECONDS=120`.
    Set `PESTILENCE_URL` to the private, encrypted accounts API address. Do not fall back to legacy.
-   Set `TOWN_URL` and register that hostname's `/auth/callback` on its GitHub OAuth app.
+   Keep `TOWN_URL` and the existing `/auth/callback` registration when the hostname does not change.
 7. Plan the `pestilence.pestilence.svc:8080` selector switch for broker reports.
    Keep that Service private. Permit only Town and the expected runtime callers on the required paths.
    Do not expose the Pestilence API or its revocation routes through a public ingress.
 8. Apply the scoped [Pestilence role changes](https://github.com/gobackto-work/pestilence/blob/v1.3.0/docs/workspace-revocation.md#kubernetes-role-based-access-control).
    Preserve existing admission constraints and provisioning verbs. Town needs no Kubernetes credentials.
-9. Prepare DNS and TLS for the workspace Town hostname and `*.workspaces.example.com`.
-   Prepare the maintenance routes and the ForwardAuth change described below.
+9. Check DNS and TLS for Town and the new workspace hosts.
+   You can reuse the existing wildcard with the retained-name fence.
+   Prepare maintenance routes. Check the ForwardAuth target before you open workspace access.
 
 ### Scoped Kubernetes grants
 
@@ -109,7 +111,8 @@ The demo verifies these grants on PostgreSQL. It does not change the sign-in-onl
 
 1. Block legacy workspace mutations and workspace ingress. Leave sign-in-only ingress alone.
    Suspend any automation that restores legacy replicas or routes during the switch.
-2. Scale the legacy Pestilence controller to zero and verify its process has stopped.
+2. Scale the legacy Pestilence controller to zero. Wait only for Pods that its ReplicaSet owns.
+   Do not wait for unrelated migration Jobs that share its labels.
    Confirm no accepted workspace deletion will remove data you intend to retain.
 3. For each verified legacy slug, scale `scarab` Deployment `broker-<slug>` and its ReplicaSets to zero.
    Withdraw RoleBinding `broker` in `ws-<slug>` and retain its definition for rollback.
@@ -124,13 +127,16 @@ The demo verifies these grants on PostgreSQL. It does not change the sign-in-onl
    Do not proceed until this guard is in place. A hostname suffix alone does not prevent adoption of retained objects.
 5. Start only accounts Pestilence and switch the private Service to it. Check readiness and startup identity mode.
    Check that legacy workspace endpoints remain blocked after the selector switch.
-6. Point `traefik/forwardauth` at the new Town Service's `/authz` before exposing the workspace suffix.
+6. Point `traefik/forwardauth` at the accounts Town Service's `/authz` before exposing workspaces.
+   Keep the existing target when the Town Service remains the same.
    Keep the generated order `traefik-strip-untrusted-user@kubernetescrd,traefik-security-headers@kubernetescrd,traefik-forwardauth@kubernetescrd`.
    Strip client identity headers before ForwardAuth, and copy back `X-Auth-User` and `X-Scarab-Assertion` on success.
    Use Traefik's original host and URI. Do not accept client overrides of forwarded headers.
    Restrict direct access to ForwardAuth. Check that the bridge verifies the accounts key and exact workspace hostname.
-7. Open the new Town route to the demo users. Create and list a workspace and wait for `RUNNING`.
-   Verify an actual browser handoff and a request to the bridge. Check denial without a grant and after membership loss or sign-out.
+7. Open the Town route to demo users. Check `/api/me` and `/api/workspaces` through public ingress before creating a workspace.
+   Wait for the workspace to reach `RUNNING`. Open it over HTTPS and confirm the bridge responds.
+   Check denial without a grant and after membership loss or sign-out.
+   Use a browser to verify cookie handling. A command-line smoke check cannot replace this check.
    Check that legacy routes remain blocked. Roll back if isolation, provisioning or either ingress check fails.
 
 ## Roll back without deleting data
@@ -139,7 +145,7 @@ The demo verifies these grants on PostgreSQL. It does not change the sign-in-onl
 2. Stop accounts brokers, root agents and active worker Jobs with the same checks above.
    Retain accounts data and keep its slugs fenced from the legacy controller.
 3. Restore the legacy Service selectors, controller image, arguments, storage, keys and network settings.
-   Restore legacy Town workspace settings and the prior ForwardAuth target. Keep accounts ingress blocked.
+   Restore Town's saved sign-in-only configuration and the prior ForwardAuth target. Keep accounts workspace ingress blocked.
 4. Restore the saved legacy broker RoleBindings and replica counts for workspaces in scope.
    Resume only approved legacy Jobs. Do not assume the controller restores root replicas or resumes Jobs.
 5. Verify the legacy host with a legacy session before reopening it. Keep the sign-in-only preview unchanged.
