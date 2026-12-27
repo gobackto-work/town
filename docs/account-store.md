@@ -1,6 +1,6 @@
 # Account store
 
-Town uses this PostgreSQL schema for the planned account flow. The current sign-in flow does not use it.
+Town uses this PostgreSQL schema in the accounts preview. Legacy sign-in does not use it.
 Use a town database. Do not apply this schema to the pestilence database.
 
 ## Identity and access
@@ -39,7 +39,7 @@ COMMIT;
 ```
 
 Replace the example tenant UUID and GitHub subject with the intended values before you run the transaction.
-This creates no sign-in access until town uses the account store.
+This gives the user sign-in access in the accounts preview only.
 
 ## Session and membership checks
 
@@ -53,13 +53,23 @@ Neither operation revokes sessions or membership in other tenants. Disable a use
 Delete all of that user's sessions in the same transaction. Old tokens must not work if an operator restores the account.
 These checks do not stop existing workspace connections or Pods. The workspace revocation contract covers that work.
 
+## Accounts preview
+
+Set `TOWN_AUTH_MODE=accounts` and `DATABASE_URL` to enable the preview on a separate instance.
+Keep `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` and `SESSION_SECRET` set. Use a test assertion key on the preview instance.
+Set `TOWN_URL` to the preview address. Register its `/auth/callback` URL on the corresponding GitHub OAuth app.
+The preview does not check `GITHUB_ORG` or ask for organisation scope. It accepts only provisioned GitHub credentials.
+It uses a separate account cookie. Do not route workspace traffic to this instance.
+The preview does not serve workspace routes or mint workspace assertions. Legacy sign-in remains the default.
+
 ## Apply and verify
 
 Run these commands against an empty development database. Set `DATABASE_URL` to its connection string first.
 
 ```sh
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/migrations/001_accounts.sql
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/migrations/002_github_sessions.sql
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/tests/accounts.sql
 ```
 
-The test rolls back its fixtures. The migration runs once per database.
+The test rolls back its fixtures. Run each migration once per database.

@@ -70,6 +70,7 @@ export interface ApiErrorBody {
 export type AuthFailureCode =
   | "state_mismatch"
   | "not_a_member"
+  | "account_not_provisioned"
   | "pending_invitation"
   | "github_unavailable";
 
@@ -97,15 +98,14 @@ export interface AuthorizedWorkspace {
 /**
  * The signed-in user.
  *
- * Mirrors the server's Session, which is the JWT payload of the session cookie. Kept in
- * step by hand, like the workspace types, and for the same reason: one contract, one
- * place it is written down.
+ * Legacy sign-in exposes the workspace owner. The accounts preview exposes the Town user ID.
  */
 export interface Identity {
-  /** `github#<numeric id>`. Immutable; see src/shared/identity.ts. */
+  /** `github#<numeric id>` in legacy mode, or a Town UUID in the accounts preview. */
   ownerId: string;
   login: string;
   name: string | null;
+  accountPreview?: true;
 }
 
 export interface WorkspaceList {

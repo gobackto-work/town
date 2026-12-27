@@ -39,6 +39,12 @@ function github(): GitHub {
   return new GitHub({ clientId: "cid", clientSecret: "shh" });
 }
 
+test("accounts mode requests no GitHub organisation scope", () => {
+  const client = new GitHub({ clientId: "cid", clientSecret: "shh", requestOrgScope: false });
+  const url = new URL(client.authorizeUrl("https://town.test/auth/callback", "state"));
+  assert.equal(url.searchParams.get("scope"), "");
+});
+
 async function caught(promise: Promise<unknown>): Promise<unknown> {
   try {
     await promise;

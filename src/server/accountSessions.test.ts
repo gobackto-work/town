@@ -1,0 +1,125 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { test } from "node:test";
+import { PGlite } from "@electric-sql/pglite";
+import { DatabaseAccountSessions } from "./accountSessions.ts";
+import { createApp } from "./app.ts";
+import { COOKIE_ACCOUNT_SESSION, COOKIE_STATE, cookieName } from "./cookies.ts";
+import { fakeGitHub, sessionCookie, TEST_PUBLIC_URL, TEST_USER, testDeps } from "./test-support.ts";
+
+const USER_ID = "00000000-0000-4000-8000-000000000007";
+const STATE_COOKIE = cookieName(COOKIE_STATE, true);
+const ACCOUNT_COOKIE = cookieName(COOKIE_ACCOUNT_SESSION, true);
+const CALLBACK = "/auth/callback?code=abc&state=known";
+
+async function withAccounts(run: (database: PGlite, sessions: DatabaseAccountSessions) => Promise<void>): Promise<void> {
+  const database = new PGlite();
+  try {
+    for (const file of ["001_accounts.sql", "002_github_sessions.sql"]) {
+      await database.exec(await readFile(new URL(`../../db/migrations/${file}`, import.meta.url), "utf8"));
+    }
+    const sessions = new DatabaseAccountSessions(async (sql, values) => (await database.query<Record<string, unknown>>(sql, values)).rows, 600);
+    await run(database, sessions);
+  } finally {
+    await database.close();
+  }
+}
+
+async function provision(database: PGlite): Promise<void> {
+  await database.query("INSERT INTO users (id) VALUES ($1)", [USER_ID]);
+  await database.query("INSERT INTO oauth_credentials VALUES ('github', $1, $2)", [String(TEST_USER.id), USER_ID]);
+}
+
+function accountCookie(response: Response): string | undefined {
+  return response.headers.getSetCookie().find((cookie) => cookie.startsWith(`${ACCOUNT_COOKIE}=`));
+}
+
+test("account database constraints hold after both migrations", async () => {
+  await withAccounts(async (database, sessions) => {
+    assert.ok(await sessions.ready());
+    await database.exec(await readFile(new URL("../../db/tests/accounts.sql", import.meta.url), "utf8"));
+  });
+});
+
+test("an unavailable account database fails closed without exposing connection details", async () => {
+  const sessions = new DatabaseAccountSessions(() => Promise.reject(new Error("private connection details")), 600);
+  const deps = await testDeps();
+  const app = createApp({ ...deps, accountSessions: sessions });
+  assert.equal((await app.request("/readyz")).status, 503);
+  const cookie = `${ACCOUNT_COOKIE}=${"a".repeat(43)}`;
+  const response = await app.request("/api/me", { headers: { cookie } });
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { error: { code: "unavailable", message: "account store unavailable" } });
+  assert.deepEqual(deps.assertionsUsed, []);
+});
+
+test("account preview signs in a provisioned GitHub identity and revokes its opaque session on logout", async () => {
+  await withAccounts(async (database, accountSessions) => {
+    await provision(database);
+    const github = fakeGitHub({ membership: "none", user: { ...TEST_USER, login: "renamed" } });
+    github.orgMembership = () => { throw new Error("account preview must not check GitHub org membership"); };
+    const deps = await testDeps({ github });
+    const app = createApp({ ...deps, accountSessions });
+    const response = await app.request(CALLBACK, { headers: { cookie: `${STATE_COOKIE}=known` } });
+    assert.equal(response.headers.get("location"), TEST_PUBLIC_URL);
+    const setCookie = accountCookie(response);
+    assert.ok(setCookie);
+    assert.match(setCookie, /HttpOnly/i);
+    assert.match(setCookie, /Secure/i);
+    assert.match(setCookie, /SameSite=Lax/i);
+    const cookie = setCookie.split(";", 1)[0] ?? "";
+    const token = cookie.slice(ACCOUNT_COOKIE.length + 1);
+    assert.equal(Buffer.from(token, "base64url").length, 32);
+    const hash = createHash("sha256").update(token, "ascii").digest("hex");
+    assert.deepEqual((await database.query("SELECT encode(token_digest, 'hex') AS digest FROM sessions")).rows, [{ digest: hash }]);
+    const me = await app.request("/api/me", { headers: { cookie } });
+    assert.deepEqual(await me.json(), {
+      user: { ownerId: USER_ID, login: "renamed", name: TEST_USER.name, accountPreview: true },
+    });
+    assert.equal((await app.request("/api/me", { headers: { cookie: await sessionCookie(deps) } })).status, 401);
+    assert.equal((await app.request("/api/workspaces", { headers: { cookie } })).status, 404);
+    assert.equal((await app.request("/authz", { headers: { cookie } })).status, 503);
+    assert.deepEqual(deps.assertionsUsed, []);
+
+    const logout = (origin: string) => app.request("/auth/logout", { method: "POST", headers: { cookie, origin } });
+    assert.equal((await logout("https://workspace.test")).status, 403);
+    assert.ok(await accountSessions.verify(token));
+    assert.equal((await logout(TEST_PUBLIC_URL)).status, 303);
+    assert.equal((await app.request("/api/me", { headers: { cookie } })).status, 401);
+  });
+});
+
+test("account preview rejects unknown or disabled users without creating accounts or sessions", async () => {
+  await withAccounts(async (database, accountSessions) => {
+    const app = createApp({ ...await testDeps(), accountSessions });
+    const signIn = () => app.request(CALLBACK, { headers: { cookie: `${STATE_COOKIE}=known` } });
+    const unknown = await signIn();
+    assert.equal(unknown.headers.get("location"), `${TEST_PUBLIC_URL}/?auth_error=account_not_provisioned`);
+    assert.equal(accountCookie(unknown), undefined);
+    assert.deepEqual((await database.query("SELECT id FROM users")).rows, []);
+
+    await provision(database);
+    const token = await accountSessions.issueGitHub(TEST_USER);
+    assert.ok(token);
+    await database.query("UPDATE users SET disabled_at = now() WHERE id = $1", [USER_ID]);
+    assert.equal(await accountSessions.verify(token), null);
+    const disabled = await signIn();
+    assert.equal(disabled.headers.get("location"), unknown.headers.get("location"));
+    assert.equal(accountCookie(disabled), undefined);
+    assert.equal((await database.query("SELECT user_id FROM sessions")).rows.length, 1);
+  });
+});
+
+test("expired sessions fail and malformed cookies do not query PostgreSQL", async () => {
+  await withAccounts(async (database, accountSessions) => {
+    await provision(database);
+    const token = await accountSessions.issueGitHub(TEST_USER);
+    assert.ok(token);
+    await database.exec("UPDATE sessions SET created_at = now() - interval '2 hours', expires_at = now() - interval '1 hour'");
+    assert.equal(await accountSessions.verify(token), null);
+  });
+  const sessions = new DatabaseAccountSessions(() => { throw new Error("unexpected query"); }, 600);
+  assert.equal(await sessions.verify("not-a-token"), null);
+  await sessions.revoke("not-a-token");
+});

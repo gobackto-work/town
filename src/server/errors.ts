@@ -1,3 +1,5 @@
+export class AccountStoreUnavailable extends Error {}
+
 // Errors raised by things town talks to, as opposed to errors town raises about the
 // caller. They map to 502: from town's perspective an upstream that fails or is absent
 // is an upstream fault, and the caller can do nothing with the difference.

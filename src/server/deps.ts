@@ -3,6 +3,7 @@
 // Its own module so that app.ts and auth.ts can both refer to it without importing each
 // other -- auth is registered BY app, and needs the same types.
 
+import type { AccountSessions } from "./accountSessions.ts";
 import type { Assertions } from "./assertion.ts";
 import type { Config } from "./config.ts";
 import type { EdgeGrants } from "./edge.ts";
@@ -31,6 +32,7 @@ export interface Deps {
   healthy: () => Promise<boolean>;
   github: GitHubOAuth;
   sessions: Sessions;
+  accountSessions?: AccountSessions;
   assertions: Assertions;
   /**
    * The workspace edge's own credential.

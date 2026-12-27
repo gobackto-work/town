@@ -24,6 +24,7 @@
 // rather than an oversight.
 
 export const COOKIE_SESSION = "town_session";
+export const COOKIE_ACCOUNT_SESSION = "town_account_session";
 export const COOKIE_STATE = "town_oauth_state";
 export const COOKIE_EDGE = "town_edge";
 

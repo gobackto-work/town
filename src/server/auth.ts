@@ -1,17 +1,17 @@
 // Sign-in, sign-out, and the gate in front of the API.
 //
-// GitHub is the only identity provider and org membership is the only authorization
-// rule. There is no role, no allowlist of logins, and no second path in.
+// Keep workspace authentication on the legacy organisation gate until the ownership cutover.
 
 import { randomBytes } from "node:crypto";
 import type { Context, Hono, MiddlewareHandler } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import type { AccountSessions } from "./accountSessions.ts";
 import type { AppEnv, Deps } from "./deps.ts";
 import { ApiError } from "../shared/errors.ts";
 import type { AuthFailureCode } from "../shared/types.ts";
 import { UpstreamError, UpstreamUnreachable } from "./errors.ts";
 import { ownerIdOf } from "../shared/identity.ts";
-import { COOKIE_SESSION, COOKIE_STATE, cookieName, overTLS } from "./cookies.ts";
+import { COOKIE_ACCOUNT_SESSION, COOKIE_SESSION, COOKIE_STATE, cookieName, overTLS } from "./cookies.ts";
 
 /** How long the OAuth nonce cookie lives. */
 const STATE_TTL_SECONDS = 600;
@@ -25,6 +25,10 @@ const STATE_TTL_SECONDS = 600;
 export function registerAuth(app: Hono<AppEnv>, deps: Deps): void {
   app.get("/auth/login", (c: Context) => beginLogin(c, deps));
   app.get("/auth/callback", (c: Context) => completeLogin(c, deps));
+  if (deps.accountSessions !== undefined) {
+    registerAccountSessionRoutes(app, deps, deps.accountSessions);
+    return;
+  }
   app.post("/auth/logout", (c: Context<AppEnv>) => {
     // `secure` is not optional here: a `__Host-` cookie without it is rejected, by
     // Hono when setting and by the browser when receiving.
@@ -36,8 +40,28 @@ export function registerAuth(app: Hono<AppEnv>, deps: Deps): void {
   );
 }
 
+function registerAccountSessionRoutes(app: Hono<AppEnv>, deps: Deps, sessions: AccountSessions): void {
+  const cookie = name(COOKIE_ACCOUNT_SESSION, deps);
+  app.get("/api/me", async (c) => {
+    c.header("Cache-Control", "no-store");
+    const token = getCookie(c, cookie);
+    const user = token === undefined ? null : await sessions.verify(token);
+    if (user === null) throw new ApiError(401, "unauthorized", "sign in with GitHub");
+    return c.json({ user: { ...user, accountPreview: true } });
+  });
+  app.post("/auth/logout", async (c) => {
+    if (c.req.header("Origin") !== new URL(deps.config.publicUrl).origin) {
+      throw new ApiError(403, "forbidden", "sign out from town");
+    }
+    const token = getCookie(c, cookie);
+    if (token !== undefined) await sessions.revoke(token);
+    deleteCookie(c, cookie, { path: "/", secure: overTLS(deps.config.publicUrl) });
+    return c.redirect("/", 303);
+  });
+}
+
 /**
- * The gate. Everything under /api goes through it.
+ * The gate for the legacy workspace API.
  *
  * It also builds the per-request control plane client, because the assertion is
  * per-request: minting it here means no handler can forget to, and there is one place
@@ -56,6 +80,7 @@ export function requireSession(deps: Deps): MiddlewareHandler<AppEnv> {  return 
 }
 
 function beginLogin(c: Context, deps: Deps): Response {
+  c.header("Cache-Control", "no-store");
   // A nonce, checked against a cookie on the way back. Without it an attacker can hand
   // a victim a callback URL carrying the attacker's code and silently sign them in as
   // the attacker -- after which the victim's workspaces are created in the attacker's
@@ -66,6 +91,7 @@ function beginLogin(c: Context, deps: Deps): Response {
 }
 
 async function completeLogin(c: Context, deps: Deps): Promise<Response> {
+  c.header("Cache-Control", "no-store");
   const expected = getCookie(c, name(COOKIE_STATE, deps));
   deleteCookie(c, name(COOKIE_STATE, deps), { path: "/", secure: overTLS(deps.config.publicUrl) });
 
@@ -94,6 +120,15 @@ async function exchange(c: Context, deps: Deps, code: string): Promise<string | 
 async function signIn(c: Context, deps: Deps, accessToken: string): Promise<Response> {
   try {
     const user = await deps.github.user(accessToken);
+    if (deps.accountSessions !== undefined) {
+      const token = await deps.accountSessions.issueGitHub(user);
+      if (token === null) return failure(c, deps, "account_not_provisioned");
+      setCookie(c, name(COOKIE_ACCOUNT_SESSION, deps), token, {
+        ...cookieOptions(deps),
+        maxAge: deps.config.sessionTtlSeconds,
+      });
+      return c.redirect(deps.config.publicUrl);
+    }
     const membership = await deps.github.orgMembership(accessToken, deps.config.github.org, user.login);
     if (membership !== "active") {
       // `pending` is its own answer: invited is not the same as joined, and letting an

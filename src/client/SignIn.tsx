@@ -10,6 +10,7 @@ import { takeQueryCode } from "./queryMessage.ts";
 const EXPLANATIONS: Record<AuthFailureCode, string> = {
   state_mismatch: "That sign-in attempt expired or did not match this browser. Try again.",
   not_a_member: "Your GitHub account is not a member of the organisation that may use this platform.",
+  account_not_provisioned: "This GitHub account cannot sign in. Ask an administrator to check your Town account.",
   pending_invitation: "Your invitation to the organisation has not been accepted yet. Accept it, then try again.",
   github_unavailable: "GitHub could not be reached. Try again in a moment.",
 };
@@ -47,7 +48,7 @@ export function SignIn({ error }: SignInProps) {
       <a className="button" href="/auth/login">
         Sign in with GitHub
       </a>
-      <p className="muted small">Access is limited to members of the organisation.</p>
+      <p className="muted small">Access requires prior approval.</p>
     </section>
   );
 }

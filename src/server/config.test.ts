@@ -37,6 +37,14 @@ test("defaults everything that is not authentication", () => {
   assert.equal(config.assertion.keyFile, "/var/run/town/assertion-key.pem");
 });
 
+test("accounts mode requires its own database instead of a GitHub organisation", () => {
+  const env = { ...REQUIRED_ENV, TOWN_AUTH_MODE: "accounts", GITHUB_ORG: "", DATABASE_URL: "postgresql://db/town" };
+  assert.equal(loadConfig(env).accountDatabaseUrl, env.DATABASE_URL);
+  assert.throws(() => loadConfig({ ...env, DATABASE_URL: "" }), /DATABASE_URL/);
+  assert.equal(loadConfig({ ...REQUIRED_ENV, DATABASE_URL: env.DATABASE_URL }).accountDatabaseUrl, undefined);
+  assert.throws(() => loadConfig({ ...env, TOWN_AUTH_MODE: "unknown" }), /TOWN_AUTH_MODE/);
+});
+
 test("org names are normalised, because GitHub's are case-insensitive", () => {
   // Comparing two casings of the same org is a bug waiting to happen.
   assert.equal(loadConfig({ ...REQUIRED_ENV, GITHUB_ORG: "GoBackTo-Work" }).github.org, "gobackto-work");

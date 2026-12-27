@@ -15,5 +15,18 @@ export function App() {
     );
   }
 
-  return <main>{session.user === null ? <SignIn error={session.error} /> : <Workspaces user={session.user} />}</main>;
+  if (session.user === null) return <main><SignIn error={session.error} /></main>;
+  if (session.user.accountPreview === true) {
+    return (
+      <main>
+        <h1>town</h1>
+        <p>Signed in as {session.user.name ?? session.user.login}.</p>
+        <p>Workspaces are not available in this preview.</p>
+        <form action="/auth/logout" method="post">
+          <button type="submit" className="secondary">Sign out</button>
+        </form>
+      </main>
+    );
+  }
+  return <main><Workspaces user={session.user} /></main>;
 }

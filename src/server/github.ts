@@ -37,6 +37,7 @@ export interface GitHubUser {
 export interface GitHubConfigInput {
   clientId: string;
   clientSecret: string;
+  requestOrgScope?: boolean;
 }
 
 /**
@@ -55,10 +56,12 @@ export interface GitHubOAuth {
 export class GitHub implements GitHubOAuth {
   readonly #clientId: string;
   readonly #clientSecret: string;
+  readonly #requestOrgScope: boolean;
 
   constructor(config: GitHubConfigInput) {
     this.#clientId = config.clientId;
     this.#clientSecret = config.clientSecret;
+    this.#requestOrgScope = config.requestOrgScope ?? true;
   }
 
   /**
@@ -72,7 +75,7 @@ export class GitHub implements GitHubOAuth {
     const url = new URL(AUTHORIZE);
     url.searchParams.set("client_id", this.#clientId);
     url.searchParams.set("redirect_uri", redirectUri);
-    url.searchParams.set("scope", REQUIRED_SCOPE);
+    url.searchParams.set("scope", this.#requestOrgScope ? REQUIRED_SCOPE : "");
     url.searchParams.set("state", state);
     url.searchParams.set("allow_signup", "false");
     return url.toString();
