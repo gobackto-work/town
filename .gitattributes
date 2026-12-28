@@ -5,3 +5,5 @@
 
 *.sh text eol=lf
 Dockerfile text eol=lf
+/db/migrations/*.sql text eol=lf
+/scripts/release-plan.ts text eol=lf

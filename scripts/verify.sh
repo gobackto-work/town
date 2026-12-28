@@ -130,6 +130,8 @@ check "tsc (server, without the DOM libs)" npx --no-install tsc -p src/server/ts
 # transformed, exactly as production transforms it.
 check "node --test (server, no transform)" npm run test:server
 check "node --test (client, via tsx)" npm run test:client
+check "release metadata and migration delta" npm run release:verify
+check "release note verifier" npm run test:release
 
 step "lint, dead code and duplication"
 check "eslint (complexity, sonarjs, hooks)" npx --no-install eslint .
