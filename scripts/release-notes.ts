@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { readdirSync } from "node:fs";
 import { resolve } from "node:path";
-import { gateNames, plan } from "./release-plan.ts";
+import { plan } from "./release-plan.ts";
 
 const root = resolve(import.meta.dirname, "..");
 const directory = "db/migrations";
@@ -28,16 +28,9 @@ function classify(tag: string): "stable" | "prerelease" {
 }
 
 function verifyMetadata(): void {
-  for (const [name, version] of Object.entries({ platform: plan.platform, pestilence: plan.pestilence, scarab: plan.scarab })) {
-    if (!tagPattern.test(`v${version}`)) throw new Error(`Missing or invalid ${name} version.`);
-  }
-  for (const gate of gateNames) {
-    if (!plan.gates[gate]?.trim()) throw new Error(`Missing deployment evidence check: ${gate}`);
-  }
-  const sections = [plan.config, plan.order, plan.rollback, plan.limits];
   const notes = plan.migrations.flatMap(({ target, change, apply, rollback }) => [target, change, apply, rollback]);
-  if (sections.some((section) => section.length === 0) || [plan.summary, ...sections.flat(), ...notes].some((text) => !text?.trim())) {
-    throw new Error("Release summary, configuration, deployment order, rollback, limits and migration notes must not be blank.");
+  if ([plan.summary, ...notes].some((text) => !text?.trim())) {
+    throw new Error("Release summary and migration notes must not be blank.");
   }
 }
 
@@ -114,53 +107,23 @@ function verifyMigrations(tag?: string): void {
   }
 }
 
-function bullets(items: readonly string[]): string {
-  return items.map((item) => `- ${item}`).join("\n");
-}
-
-function steps(items: readonly string[]): string {
-  return items.map((item, index) => `${index + 1}. ${item}`).join("\n");
-}
-
-function packet(tag?: string): string {
+function releaseNotes(tag?: string): string {
   const migrations = plan.migrations.map(({ file, target, change, apply, rollback }) =>
     `- \`${directory}/${file}\` (${target}): ${change}\n  ${apply}\n  ${rollback}`);
-  return `# Town ${plan.version} release packet
+  return `# Town ${plan.version} release notes
 
 ${tag === undefined ? "Working-tree draft.\n\n" : ""}${plan.summary}
 
-Release metadata and migration checks passed. Deployment gates are **unverified**. This packet does not approve a deployment.
+Release metadata and migration checks passed. This does not verify a platform deployment.
 
 ## Artifacts
 
 - Previous Town release: \`${plan.previous}\`.
 - Town image: \`ghcr.io/gobackto-work/town:${plan.version.slice(1)}\`.
-- Platform chart target: \`oci://ghcr.io/gobackto-work/charts/platform\` at \`${plan.platform}\`.
-- Accounts dependencies: Pestilence \`${plan.pestilence}\`, Scarab \`${plan.scarab}\`.
 
 ## Migrations
 
 ${migrations.join("\n") || "No new Town migrations."}
-
-## Configuration
-
-${bullets(plan.config)}
-
-## Deploy in this order
-
-${steps(plan.order)}
-
-## Roll back
-
-${steps(plan.rollback)}
-
-## Deployment evidence
-
-${Object.entries(plan.gates).map(([gate, check]) => `- [ ] **${gate}:** ${check}`).join("\n")}
-
-## Limits
-
-${bullets(plan.limits)}
 `;
 }
 
@@ -171,12 +134,12 @@ function main(args: string[]): void {
     return;
   }
   if ((command !== "verify" && command !== "render") || args.length > 2) {
-    throw new Error("Usage: node scripts/release-packet.ts <verify|render> [release-tag], or classify <release-tag>");
+    throw new Error("Usage: node scripts/release-notes.ts <verify|render> [release-tag], or classify <release-tag>");
   }
   verifyMetadata();
   requireTags(tag);
   verifyMigrations(tag);
-  console.log(command === "render" ? packet(tag) : `Verified ${plan.version} metadata and migrations. Deployment gates unverified.`);
+  console.log(command === "render" ? releaseNotes(tag) : `Verified ${plan.version} metadata and migrations.`);
 }
 
 try {

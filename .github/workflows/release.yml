@@ -35,12 +35,12 @@ jobs:
         id: tag
         run: |
           set -euo pipefail
-          kind=$(node scripts/release-packet.ts classify "$GITHUB_REF_NAME")
+          kind=$(node scripts/release-notes.ts classify "$GITHUB_REF_NAME")
           printf 'kind=%s\n' "$kind" >> "$GITHUB_OUTPUT"
 
-      - name: Verify and record the stable release packet
+      - name: Verify and record the stable release notes
         if: ${{ steps.tag.outputs.kind == 'stable' }}
-        run: node scripts/release-packet.ts render "$GITHUB_REF_NAME" >> "$GITHUB_STEP_SUMMARY"
+        run: node scripts/release-notes.ts render "$GITHUB_REF_NAME" >> "$GITHUB_STEP_SUMMARY"
 
       - uses: docker/setup-buildx-action@v4
 

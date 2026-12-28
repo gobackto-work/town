@@ -13,17 +13,16 @@ function fixture(t: TestContext) {
   // eslint-disable-next-line sonarjs/no-os-command-from-path
   const git = (...args: string[]) => execFileSync("git", args, { cwd: root, stdio: "pipe" });
   const file = (name: string, contents: string) => writeFileSync(join(root, "db/migrations", name), contents);
-  const run = (...args: string[]) => spawnSync(process.execPath, [join(root, "scripts/release-packet.ts"), ...args], {
+  const run = (...args: string[]) => spawnSync(process.execPath, [join(root, "scripts/release-notes.ts"), ...args], {
     cwd: tmpdir(), encoding: "utf8",
   });
   mkdirSync(join(root, "scripts"));
   mkdirSync(join(root, "db/migrations"), { recursive: true });
-  cpSync(join(import.meta.dirname, "release-packet.ts"), join(root, "scripts/release-packet.ts"));
+  cpSync(join(import.meta.dirname, "release-notes.ts"), join(root, "scripts/release-notes.ts"));
   const planPath = join(root, "scripts/release-plan.ts");
-  const writePlan = (overrides = {}) => writeFileSync(planPath, `export const gateNames = ["smoke"];\nexport const plan = ${JSON.stringify({
-    version: "v1.3.0", previous: "v1.2.0", summary: "Test release", platform: "1.0.5", pestilence: "1.3.0", scarab: "1.1.0",
+  const writePlan = (overrides = {}) => writeFileSync(planPath, `export const plan = ${JSON.stringify({
+    version: "v1.3.0", previous: "v1.2.0", summary: "Test release",
     migrations: [{ file: "003_workspace_sessions.sql", target: "Test database", change: "Test", apply: "Test", rollback: "Test" }],
-    config: ["Configure"], order: ["Deploy"], rollback: ["Restore"], gates: { smoke: "Verify ingress" }, limits: ["Test only"],
     ...overrides,
   })};\n`);
   writePlan();
@@ -43,13 +42,14 @@ function fixture(t: TestContext) {
   return { file, git, run, writePlan };
 }
 
-test("renders a stable packet without passing deployment gates", (t) => {
+test("renders stable release notes and migration instructions", (t) => {
   const { run } = fixture(t);
   const first = run("render", "v1.3.0");
   assert.equal(first.status, 0, first.stderr);
   assert.equal(run("render", "v1.3.0").stdout, first.stdout);
-  assert.match(first.stdout, /Deployment gates are \*\*unverified\*\*/);
-  assert.match(first.stdout, /- \[ \] \*\*smoke:\*\*/);
+  assert.match(first.stdout, /# Town v1\.3\.0 release notes/);
+  assert.match(first.stdout, /003_workspace_sessions\.sql/);
+  assert.match(first.stdout, /does not verify a platform deployment/);
 });
 
 test("rejects an unlisted migration even if it is untracked", (t) => {
@@ -87,12 +87,12 @@ test("rejects dirty tagged renders while permitting a working-tree draft", (t) =
   assert.match(run("render", "v1.3.0").stderr, /must match tag v1.3.0/);
 });
 
-test("rejects missing evidence checks and invalid artifact versions", (t) => {
+test("rejects incomplete component release and migration notes", (t) => {
   const { run, writePlan } = fixture(t);
-  writePlan({ gates: {} });
-  assert.match(run("verify").stderr, /Missing deployment evidence check: smoke/);
-  writePlan({ platform: "latest" });
-  assert.match(run("verify").stderr, /Missing or invalid platform version/);
+  writePlan({ summary: " " });
+  assert.match(run("verify").stderr, /Release summary and migration notes must not be blank/);
+  writePlan({ migrations: [{ file: "003_workspace_sessions.sql", target: "Town database" }] });
+  assert.match(run("verify").stderr, /Release summary and migration notes must not be blank/);
 });
 
 test("classifies stable and prerelease tags before the build", (t) => {
